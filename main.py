@@ -68,6 +68,8 @@ logger = logging.getLogger('bzbot')
 STEAM_JOIN_BASE = "steam://rungame/624970/76561198955218468/-connect-mp%20"
 STEAM_PROFILE_BASE = "https://steamcommunity.com/profiles/"
 VSR_SITE_BASE = "https://vsr.bz"
+# Discord links cannot be steam://, so Join Game opens this page, which hands the args to Steam.
+JOIN_PAGE_BASE = f"{VSR_SITE_BASE}/join/?args="
 STOCK_MOD_ID = "0"
 SUPPRESS_EMBEDS = 1 << 2
 DISCORD_CONTENT_LIMIT = 2000
@@ -331,7 +333,7 @@ class BZBot:
 
             steam_join_url = build_steam_join_url(session)
             encoded_args = steam_join_url.split("-connect-mp%20", 1)[-1]
-            join_url = f"https://battlezonescrapfield.github.io/BZCC-Website/?join={encoded_args}"
+            join_url = JOIN_PAGE_BASE + encoded_args
 
             embed = {
                 "title": "▶️  Join Game",
