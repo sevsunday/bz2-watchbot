@@ -327,5 +327,14 @@ class MultiWebhookTests(WatchBotTestCase):
         self.assertEqual(self.bot.message_ids["W2"]["Rebellion:G1"], w2_message)
 
 
+class JoinLinkTests(WatchBotTestCase):
+    def test_join_game_links_to_the_vsr_join_page_with_the_steam_args(self):
+        session = make_session([SEV], name="vsr, 3v3")
+        (_, payload), = self.game_ups(self.poll(make_response(session)))
+        steam_args = main.build_steam_join_url(session).split("-connect-mp%20", 1)[1]
+        self.assertEqual(payload["embeds"][0]["url"], "https://vsr.bz/join/?args=" + steam_args)
+        self.assertNotIn("battlezonescrapfield", str(payload))
+
+
 if __name__ == "__main__":
     unittest.main()
