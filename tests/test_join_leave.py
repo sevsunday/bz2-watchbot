@@ -327,6 +327,31 @@ class MultiWebhookTests(WatchBotTestCase):
         self.assertEqual(self.bot.message_ids["W2"]["Rebellion:G1"], w2_message)
 
 
+class EmbedTests(WatchBotTestCase):
+    def test_null_map_name_still_posts_and_updates_the_card(self):
+        # Live data 2026-12-11: custom maps such as vsrhazy come back with "Name": null.
+        session = make_session([SEV], state="InGame")
+        session["Level"] = {"MapFile": "vsrhazy.bzn", "GameMode": {"ID": "STRAT"}, "Name": None, "Description": None}
+        (_, payload), = self.game_ups(self.poll(make_response(session)))
+        map_field, = [f for f in payload["embeds"][0]["fields"] if f["name"] == "Map Details"]
+        self.assertTrue(map_field["value"].startswith("vsrhazy\n"))
+        session = dict(session, Players=[SEV, ALICE], PlayerCount={"Player": 2})
+        self.poll(make_response(session))
+        self.assertEqual(len(self.http.patches), 1)
+
+    def test_null_fields_do_not_break_the_card(self):
+        session = make_session([SEV], name=None)
+        session.update(Status=None, Time=None, Address=None, Game=None, PlayerCount=None)
+        (_, payload), = self.game_ups(self.poll(make_response(session)))
+        self.assertIn("Unnamed", str(payload["embeds"][0]["fields"]))
+
+    def test_last_updated_uses_the_discord_timestamp(self):
+        (_, payload), = self.game_ups(self.poll(make_response(make_session([SEV]))))
+        embed = payload["embeds"][0]
+        self.assertEqual(embed["footer"]["text"], "GameWatch • Last Updated")
+        self.assertTrue(embed["timestamp"].endswith("+00:00"))
+
+
 class JoinLinkTests(WatchBotTestCase):
     def test_join_game_links_to_the_vsr_join_page_with_the_steam_args(self):
         session = make_session([SEV], name="vsr, 3v3")

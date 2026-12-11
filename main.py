@@ -2,7 +2,7 @@ import asyncio
 import json
 import logging
 import logging.handlers
-from datetime import datetime
+from datetime import datetime, timezone
 import aiohttp
 import config
 import sys
@@ -269,6 +269,16 @@ class BZBot:
             return False
         return True
 
+    def vsr_map_name(self, map_file):
+        """The map's name from vsrmaplist.json, for maps the game list sends without one."""
+        clean = (map_file or '').lower().replace('.bzn', '')
+        if clean.endswith('25'):
+            clean = clean[:-2]
+        for entry in self.vsr_maps:
+            if isinstance(entry, dict) and str(entry.get('File', '')).lower() == clean:
+                return entry.get('Name')
+        return None
+
     async def close(self):
         if self.session:
             await self.session.close()
@@ -300,14 +310,14 @@ class BZBot:
         try:
             _, host_name, _ = get_host(session, api_response)
             
-            player_count = session.get('PlayerCount', {}).get('Player', 0)
+            player_count = (session.get('PlayerCount') or {}).get('Player') or 0
             max_players = get_max_players(session)
             
-            level = session.get('Level', {})
-            game_mode = level.get('GameMode', {}).get('ID', 'Unknown')
+            level = session.get('Level') or {}
+            game_mode = (level.get('GameMode') or {}).get('ID') or 'Unknown'
 
-            status = session.get('Status', {}).get('State', 'Unknown')
-            time_seconds = session.get('Time', {}).get('Seconds', 0)
+            status = (session.get('Status') or {}).get('State') or 'Unknown'
+            time_seconds = (session.get('Time') or {}).get('Seconds') or 0
             time_mins = time_seconds // 60
             
             if status == "PreGame":
@@ -319,10 +329,10 @@ class BZBot:
             else:
                 embed_color = 3447003  # Default blue color
             
-            nat_type = session.get('Address', {}).get('NAT_TYPE', 'Unknown')
+            nat_type = (session.get('Address') or {}).get('NAT_TYPE') or 'Unknown'
             
-            game_version = session.get('Game', {}).get('Version', 'Unknown')
-            mod_id = str(session.get('Game', {}).get('Mod') or STOCK_MOD_ID)
+            game_version = (session.get('Game') or {}).get('Version') or 'Unknown'
+            mod_id = str((session.get('Game') or {}).get('Mod') or STOCK_MOD_ID)
             mod_name = mods_mapping.get(mod_id, {}).get('Name', 'Unknown')
             mod_url = mods_mapping.get(mod_id, {}).get('Url')
 
@@ -339,9 +349,9 @@ class BZBot:
                 "title": "▶️  Join Game",
                 "url": join_url,
                 "fields": [],
-                "footer": {
-                    "text": f"GameWatch • Last Updated: {datetime.now().strftime('%I:%M %p')} 🔄"
-                },
+                # Discord shows the timestamp beside the footer in each viewer's own time zone.
+                "footer": {"text": "GameWatch • Last Updated"},
+                "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                 "color": embed_color  # Use our dynamic color
             }
 
@@ -351,7 +361,7 @@ class BZBot:
             ])
 
             embed["fields"].extend([
-                {"name": "Game Name", "value": f"```{session.get('Name', 'Unnamed')}```", "inline": True},
+                {"name": "Game Name", "value": f"```{session.get('Name') or 'Unnamed'}```", "inline": True},
                 {"name": "Host", "value": f"```{host_name}```", "inline": True},
                 {"name": "\u200b", "value": "\u200b", "inline": True},
                 {"name": "Players", "value": f"```{player_count}/{max_players}```", "inline": True},
@@ -362,7 +372,7 @@ class BZBot:
                 {"name": "\u200b", "value": "\u200b", "inline": True},
             ])
 
-            is_locked = session.get('Status', {}).get('IsLocked', False)
+            is_locked = (session.get('Status') or {}).get('IsLocked', False)
             if is_locked:
                 embed["fields"].extend([
                     {"name": "Locked", "value": "```ansi\n\u001b[31mYes\u001b[0m```", "inline": True},
@@ -372,9 +382,9 @@ class BZBot:
 
             teams = {}
 
-            for player in session.get('Players', []):
-                team_data = player.get('Team', {})
-                team_id = str(team_data.get('ID', team_data.get('SubTeam', {}).get('ID', -1)))
+            for player in session.get('Players') or []:
+                team_data = player.get('Team') or {}
+                team_id = str(team_data.get('ID', (team_data.get('SubTeam') or {}).get('ID', -1)))
                 
                 if team_id not in teams:
                     teams[team_id] = []
@@ -383,9 +393,10 @@ class BZBot:
                 prefix = "C: " if is_leader else ""
                 player_name = f"{prefix}{format_label(player_label(player, api_response))}"
                 
-                kills = player.get('Stats', {}).get('Kills', 0)
-                deaths = player.get('Stats', {}).get('Deaths', 0)
-                score = player.get('Stats', {}).get('Score', 0)
+                stats = player.get('Stats') or {}
+                kills = stats.get('Kills') or 0
+                deaths = stats.get('Deaths') or 0
+                score = stats.get('Score') or 0
                 
                 player_with_stats = f"{player_name} ({kills}/{deaths}/{score})"
                 teams[team_id].append((is_leader, player_with_stats))
@@ -422,8 +433,9 @@ class BZBot:
 
                 embed["fields"].append({"name": "\u200b", "value": "\u200b", "inline": False})
 
-            map_file = level.get('MapFile', 'Unknown')
-            map_name = level.get('Name', 'Unknown')
+            map_file = level.get('MapFile') or 'Unknown'
+            # Custom maps that aren't in the game list's catalogue come back with a null Name.
+            map_name = level.get('Name') or self.vsr_map_name(map_file) or ''
             
             if ':' in map_name:
                 map_name = map_name.split(':')[-1].strip()
@@ -433,7 +445,7 @@ class BZBot:
                 clean_map_file = clean_map_file[:-2]
             
             embed["fields"].extend([
-                {"name": "Map Details", "value": f"{map_name} ({clean_map_file})\n[View Map Details]({VSR_SITE_BASE}/map/{clean_map_file}/) | [Browse All Maps]({VSR_SITE_BASE}/map)", "inline": False},
+                {"name": "Map Details", "value": f"{f'{map_name} ({clean_map_file})' if map_name else clean_map_file}\n[View Map Details]({VSR_SITE_BASE}/map/{clean_map_file}/) | [Browse All Maps]({VSR_SITE_BASE}/map)", "inline": False},
             ])
 
             embed["fields"].extend([
@@ -574,7 +586,7 @@ class BZBot:
         if (session.get('Name') or '').lower() == 'test':
             return False
         
-        if session.get('Level', {}).get('GameMode', {}).get('ID') != "STRAT":
+        if ((session.get('Level') or {}).get('GameMode') or {}).get('ID') != "STRAT":
             return False
         
         _, _, host_is_monitored = get_host(session, None)
@@ -631,7 +643,7 @@ class BZBot:
         previous_roster = self.rosters.get(session_id, {})
         previous_state = self.last_known_states.get(session_id)
         previous_response = self.last_api_responses.get(session_id)
-        current_state = session.get('Status', {}).get('State')
+        current_state = (session.get('Status') or {}).get('State')
         current_roster = build_roster(session, api_response)
 
         # Commit the new baseline before any Discord I/O so a failed request can't replay this poll's changes.
