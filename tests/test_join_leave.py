@@ -315,6 +315,45 @@ class SessionLifecycleTests(WatchBotTestCase):
         self.assertIn("G3", self.bot.message_ids["T"])
 
 
+class RelistTests(WatchBotTestCase):
+    webhooks = ("W1", "W2")
+
+    def test_relisted_game_keeps_its_card(self):
+        self.poll(make_response(make_session([SEV, ALICE], session_id="Rebellion:OLD")))
+        cards = {w: ids["Rebellion:OLD"] for w, ids in self.bot.message_ids.items()}
+        posts = self.poll(make_response(make_session([SEV, ALICE, BOB], session_id="Rebellion:NEW", name="Host Sev")))
+        self.assertEqual(self.game_ups(posts), [])
+        self.assertEqual(self.join_leave(posts), [f"**Host Sev** 3/10 ({link('Bob', BOB['IDs']['Steam']['ID'])} joined)"] * 2)
+        self.assertEqual({w: ids.get("Rebellion:NEW") for w, ids in self.bot.message_ids.items()}, cards)
+        self.assertNotIn("Rebellion:OLD", self.bot.active_sessions)
+        self.poll(make_response(make_session([SEV, ALICE, BOB], session_id="Rebellion:NEW")))
+        self.poll(make_response(make_session([SEV, ALICE, BOB], session_id="Rebellion:NEW")))
+        titles = [p["embeds"][0].get("title") for _, _, p in self.http.patches]
+        self.assertNotIn("❌  Session Ended", titles)
+        self.assertEqual({m for _, m, _ in self.http.patches}, set(cards.values()))
+
+    def test_relist_after_one_missed_poll_keeps_its_card(self):
+        self.poll(make_response(make_session([SEV], session_id="Rebellion:OLD")))
+        self.poll(make_response())
+        posts = self.poll(make_response(make_session([SEV], session_id="Rebellion:NEW")))
+        self.assertEqual(self.game_ups(posts), [])
+        self.assertIn("Rebellion:NEW", self.bot.message_ids["W1"])
+
+    def test_second_listing_while_first_is_still_up_gets_its_own_card(self):
+        self.poll(make_response(make_session([SEV], session_id="Rebellion:OLD")))
+        posts = self.poll(make_response(make_session([SEV], session_id="Rebellion:OLD"),
+                                        make_session([SEV], session_id="Rebellion:NEW")))
+        self.assertEqual(len(self.game_ups(posts)), 2)
+
+    def test_other_hosts_game_does_not_take_over_the_card(self):
+        self.poll(make_response(make_session([SEV], session_id="Rebellion:OLD")))
+        posts = self.poll(make_response(make_session([XOHM], session_id="Rebellion:NEW")))
+        self.assertEqual(len(self.game_ups(posts)), 2)
+        self.poll(make_response(make_session([XOHM], session_id="Rebellion:NEW")))
+        titles = [p["embeds"][0].get("title") for _, _, p in self.http.patches]
+        self.assertIn("❌  Session Ended", titles)
+
+
 class MultiWebhookTests(WatchBotTestCase):
     webhooks = ("W1", "W2")
 
@@ -325,6 +364,31 @@ class MultiWebhookTests(WatchBotTestCase):
         posts = self.poll(make_response(make_session([SEV, ALICE])))
         self.assertEqual([webhook_id for webhook_id, _ in self.game_ups(posts)], ["W1"])
         self.assertEqual(self.bot.message_ids["W2"]["Rebellion:G1"], w2_message)
+
+
+class EmbedTests(WatchBotTestCase):
+    def test_null_map_name_still_posts_and_updates_the_card(self):
+        # Live data 2026-12-11: custom maps such as vsrhazy come back with "Name": null.
+        session = make_session([SEV], state="InGame")
+        session["Level"] = {"MapFile": "vsrhazy.bzn", "GameMode": {"ID": "STRAT"}, "Name": None, "Description": None}
+        (_, payload), = self.game_ups(self.poll(make_response(session)))
+        map_field, = [f for f in payload["embeds"][0]["fields"] if f["name"] == "Map Details"]
+        self.assertTrue(map_field["value"].startswith("vsrhazy\n"))
+        session = dict(session, Players=[SEV, ALICE], PlayerCount={"Player": 2})
+        self.poll(make_response(session))
+        self.assertEqual(len(self.http.patches), 1)
+
+    def test_null_fields_do_not_break_the_card(self):
+        session = make_session([SEV], name=None)
+        session.update(Status=None, Time=None, Address=None, Game=None, PlayerCount=None)
+        (_, payload), = self.game_ups(self.poll(make_response(session)))
+        self.assertIn("Unnamed", str(payload["embeds"][0]["fields"]))
+
+    def test_last_updated_uses_the_discord_timestamp(self):
+        (_, payload), = self.game_ups(self.poll(make_response(make_session([SEV]))))
+        embed = payload["embeds"][0]
+        self.assertEqual(embed["footer"]["text"], "GameWatch • Last Updated")
+        self.assertTrue(embed["timestamp"].endswith("+00:00"))
 
 
 class JoinLinkTests(WatchBotTestCase):
