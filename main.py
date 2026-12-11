@@ -603,7 +603,8 @@ class BZBot:
             
             sessions = [session for session in api_response.get('Sessions') or [] if session.get('ID')]
             current_session_ids = {session['ID'] for session in sessions}
-            
+            self.adopt_relisted_sessions(sessions, current_session_ids)
+
             for session_id in list(self.active_sessions.keys()):
                 if session_id in current_session_ids:
                     self.missed_polls.pop(session_id, None)
@@ -630,6 +631,36 @@ class BZBot:
         except Exception as e:
             logger.error(f"Error checking sessions: {e}")
             logger.exception("Full traceback:")
+
+    def adopt_relisted_sessions(self, sessions, current_session_ids):
+        """Carry a card over when its host re-lists the game under a new session ID.
+
+        The session ID comes from the host's network address, so restarting the
+        lobby gives the same game a new ID. When a watched session appears and the
+        same host's tracked session has dropped off the list, the new ID takes over
+        the old one's card and roster instead of ending it and posting (and pinging)
+        a second card.
+        """
+        gone = {sid: s for sid, s in self.active_sessions.items() if sid not in current_session_ids}
+        if not gone:
+            return
+        for session in sessions:
+            new_id = session['ID']
+            if new_id in self.active_sessions or not self.has_monitored_player(session):
+                continue
+            host, _, _ = get_host(session, None)
+            host_id = player_steam_id(host) if host else None
+            old_id = next((sid for sid, old in gone.items()
+                           if host_id and player_steam_id((old.get('Players') or [None])[0]) == host_id), None)
+            if old_id is None:
+                continue
+            del gone[old_id]
+            logger.info(f"Session {old_id} was re-listed as {new_id} by the same host, moving its card")
+            for state in (self.active_sessions, self.rosters, self.last_api_responses, self.last_known_states,
+                          *self.message_ids.values()):
+                if old_id in state:
+                    state[new_id] = state.pop(old_id)
+            self.missed_polls.pop(old_id, None)
 
     async def process_session(self, session, api_response):
         session_id = session['ID']
